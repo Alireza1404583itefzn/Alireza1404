@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Neon Coast — Open World</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b18;font-family:Tahoma,Arial;color:#fff;touch-action:none}
+#game{position:fixed;inset:0}canvas{display:block}
+#loading{position:fixed;inset:0;z-index:10;background:radial-gradient(circle at 50% 40%,#29204d,#090b18 70%);display:flex;align-items:center;justify-content:center;flex-direction:column}
+.logo{font-size:clamp(34px,8vw,76px);font-weight:900;letter-spacing:3px;color:#ff69c8;text-shadow:0 0 12px #ff3cb4,0 0 35px #8b4dff}
+.sub{color:#d5c7ff;margin:12px 0 28px;font-size:14px}.bar{width:min(70vw,360px);height:9px;border:1px solid #a98aff;border-radius:20px;overflow:hidden}.fill{height:100%;width:0;background:linear-gradient(90deg,#ff4db8,#8a63ff);box-shadow:0 0 15px #ff4db8;transition:width .2s}.pct{margin-top:10px;color:#fff;font-size:13px}
+#start{display:none;margin-top:28px;padding:14px 40px;border:1px solid #ff8bd4;border-radius:30px;background:linear-gradient(100deg,#e83ca5,#704dff);color:white;font-size:18px;font-weight:bold;box-shadow:0 0 25px #d53cae}
+#hud{display:none;position:fixed;inset:0;pointer-events:none}
+.pill{position:absolute;top:14px;left:14px;padding:9px 13px;border:1px solid #ffffff44;border-radius:15px;background:#080b18a8;backdrop-filter:blur(8px);font-size:12px}
+#help{position:absolute;top:14px;right:14px;padding:9px 12px;border-radius:14px;background:#080b18a8;border:1px solid #ffffff44;font-size:12px;text-align:right;line-height:1.8}
+#controls{position:absolute;inset:0;pointer-events:none}
+#stick{position:absolute;left:22px;bottom:25px;width:122px;height:122px;border-radius:50%;background:#ffffff1b;border:2px solid #ffffff66;pointer-events:auto;touch-action:none}
+#nub{position:absolute;width:48px;height:48px;border-radius:50%;left:35px;top:35px;background:#ff68c9cc;border:2px solid white;box-shadow:0 0 18px #ff52c6}
+.btn{position:absolute;right:22px;bottom:30px;width:76px;height:76px;border-radius:50%;border:2px solid #fff9;background:#9b4cffaa;color:white;font-weight:bold;font-size:13px;pointer-events:auto;touch-action:none}
+#carbtn{right:110px;bottom:43px;width:65px;height:65px;background:#ff4daaaa}
+#camtip{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);font-size:11px;color:#ffffffb8;text-shadow:0 1px 4px #000}
+#rotate{position:absolute;right:14px;top:70px;pointer-events:auto;border:1px solid #fff7;background:#111827bb;color:white;border-radius:12px;padding:8px 11px}
+@media(orientation:portrait){#help{max-width:150px;font-size:10px}#stick{width:105px;height:105px}#nub{left:28px;top:28px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="loading"><div class="logo">NEON COAST</div><div class="sub">جهان آزاد سه‌بعدی • رانندگی و گشت‌وگذار</div><div class="bar"><div class="fill" id="fill"></div></div><div class="pct" id="pct">در حال ساخت شهر... 0%</div><button id="start">شروع بازی</button></div>
+<div id="hud"><div class="pill" id="status">🚶 پیاده | ساحل نئون</div><div id="help">حرکت: جوی‌استیک<br>چرخش دوربین: کشیدن صفحه<br>سوار/پیاده: دکمه ماشین</div><button id="rotate">⛶ تمام‌صفحه</button><div id="controls"><div id="stick"><div id="nub"></div></div><button class="btn" id="act">بدو</button><button class="btn" id="carbtn">ماشین</button><div id="camtip">برای چرخاندن دوربین، سمت راست صفحه را بکش</div></div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+(()=>{
+const game=document.getElementById('game'),loading=document.getElementById('loading'),fill=document.getElementById('fill'),pct=document.getElementById('pct'),start=document.getElementById('start'),hud=document.getElementById('hud');
+let scene,camera,renderer,clock,player,car,driving=false,worldReady=false;
+let yaw=0,camYaw=0,camPitch=.28,moveX=0,moveY=0,keys={},speed=0,carYaw=0;
+const mat=(c,rough=.8,metal=0)=>new THREE.MeshStandardMaterial({color:c,roughness:rough,metalness:metal});
+const mats={grass:mat(0x477c68),road:mat(0x252a36),line:mat(0xf3d9a0),side:mat(0xb9a7a8),water: new THREE.MeshStandardMaterial({color:0x176d91,roughness:.24,metalness:.2}),pink:mat(0xf45eb8,.45),glass:new THREE.MeshStandardMaterial({color:0x73d8e8,roughness:.2,metalness:.3,transparent:true,opacity:.7}),white:mat(0xf1e7ee),dark:mat(0x171b29)};
+function box(w,h,d,material,x,y,z,parent=scene){let m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function cylinder(r1,r2,h,material,x,y,z,parent=scene){let m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,12),material);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m}
+function makePerson(){
+ let g=new THREE.Group(),skin=mat(0xd69b78),shirt=mat(0x292b52),pants=mat(0x252536),shoe=mat(0x11131c),hair=mat(0x241a28);
+ box(.62,.78,.32,shirt,0,1.35,0,g); cylinder(.15,.16,.18,skin,0,1.82,0,g);
+ let head=new THREE.Mesh(new THREE.SphereGeometry(.22,16,12),skin);head.position.set(0,2.08,0);g.add(head);
+ let haircap=new THREE.Mesh(new THREE.SphereGeometry(.225,16,8,0,Math.PI*2,0,Math.PI*.55),hair);haircap.position.set(0,2.14,0);g.add(haircap);
+ for(let s of [-1,1]){box(.19,.68,.2,shirt,s*.43,1.38,0,g);box(.2,.76,.25,pants,s*.19,.57,0,g);box(.23,.14,.38,shoe,s*.19,.12,.06,g)}
+ return g;
+}
+function makeCar(){
+ let g=new THREE.Group();box(2.2,.62,4,mat(0xf0479c,.3,.35),0,.62,0,g);box(1.7,.68,2.05,mat(0x242c49,.25,.25),0,1.18,-.12,g);box(1.75,.38,1.5,mats.glass,0,1.2,.05,g);
+ for(let x of [-1,1])for(let z of [-1.25,1.25]){let w=new THREE.Mesh(new THREE.CylinderGeometry(.38,.38,.22,16),mat(0x11131a),);w.rotation.z=Math.PI/2;w.position.set(x*1.08,.38,z);g.add(w)}
+ box(.22,.18,.08,mats.white, -.68,.67,2.02,g);box(.22,.18,.08,mats.white,.68,.67,2.02,g);
+ return g;
+}
+function build(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x8b9dbb);scene.fog=new THREE.Fog(0x8b9dbb,75,230);
+ camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,500);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;game.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xcde5ff,0x34404a,2));
+ let sun=new THREE.DirectionalLight(0xffe0c5,2.3);sun.position.set(-40,65,30);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);scene.add(sun);
+ // broad terrain and coastal water
+ let ground=new THREE.Mesh(new THREE.PlaneGeometry(260,260),mats.grass);ground.rotation.x=-Math.PI/2;ground.position.y=-.08;ground.receiveShadow=true;scene.add(ground);
+ let sea=new THREE.Mesh(new THREE.PlaneGeometry(260,75),mats.water);sea.rotation.x=-Math.PI/2;sea.position.set(0,-.04,-91);scene.add(sea);
+ // roads in a connected grid
+ for(let z=-65;z<=65;z+=32){box(260,.06,10,mats.road,0,.01,z);for(let x=-125;x<130;x+=8)box(3,.012,.16,mats.line,x,.05,z)}
+ for(let x=-96;x<=96;x+=32){box(10,.06,260,mats.road,x,.015,0);for(let z=-125;z<130;z+=8)box(.16,.012,3,mats.line,x,.05,z)}
+ // sidewalks
+ for(let z=-65;z<=65;z+=32){box(260,.13,1.3,mats.side,0,.05,z+5.7);box(260,.13,1.3,mats.side,0,.05,z-5.7)}
+ // city blocks, varied buildings and rooftop details
+ const colors=[0xe7a7b9,0xc5c6d8,0x9bacc2,0xd9b28e,0x8d9db3,0xd6d2dc,0xb2a0b7];
+ for(let x=-112;x<=112;x+=16)for(let z=-112;z<=80;z+=16){
+  if(Math.abs(x%32)<8||Math.abs(z%32)<8)continue;
+  if(z < -60 && Math.random()<.35)continue;
+  let h=5+Math.random()*18,w=8+Math.random()*4,d=8+Math.random()*4;
+  let b=box(w,h,d,mat(colors[Math.floor(Math.random()*colors.length)]),x,h/2,z);
+  box(w*.94,.18,d*.94,mat(0x34384b),x,h+.09,z);
+  // windows in front
+  for(let yy=2.2;yy<h-1;yy+=2.5){for(let xx=-w/2+1.2;xx<w/2-0.5;xx+=2){box(.9,1.15,.06,mat(Math.random()>.45?0x6dd2df:0x554c72,.3),x+xx,yy,z+d/2+.04)}}
+  if(Math.random()<.22){cylinder(.35,.5,1,mat(0x777b91),x,h+.6,z)}
+ }
+ // palm trees along promenade
+ for(let x=-115;x<=115;x+=12){let z=-53;cylinder(.22,.35,5,mat(0x806044),x,2.5,z);for(let i=0;i<6;i++){let leaf=box(.22,.12,3,mat(0x287c65),x,4.8,z);leaf.rotation.y=i*Math.PI/3;leaf.rotation.x=-.25}}
+ // street lamps
+ for(let x=-120;x<=120;x+=24)for(let z=-70;z<=70;z+=32){cylinder(.07,.1,4,mat(0x303343),x,2,z+7);box(.8,.12,.15,mat(0xffc2e4),x,4,z+7)}
+ player=makePerson();player.position.set(0,0,5);scene.add(player);
+ car=makeCar();car.position.set(7,0,5);scene.add(car);
+ clock=new THREE.Clock();
+}
+function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
+addEventListener('resize',resize);
+function loop(){
+ requestAnimationFrame(loop);if(!worldReady)return;let dt=Math.min(clock.getDelta(),.04);
+ let obj=driving?car:player;
+ if(driving){
+  let throttle=-moveY;speed+=(throttle*22*dt);speed*=Math.pow(.94,dt*60);speed=Math.max(-8,Math.min(24,speed));
+  carYaw+=moveX*dt*2.2*(Math.abs(speed)>.5?Math.sign(speed):1);car.rotation.y=carYaw;
+  car.position.x+=Math.sin(carYaw)*speed*dt;car.position.z+=Math.cos(carYaw)*speed*dt;
+ }else{
+  let f=-moveY,side=moveX;let a=camYaw;
+  let dx=(Math.sin(a)*f+Math.cos(a)*side)*dt*7,dz=(Math.cos(a)*f-Math.sin(a)*side)*dt*7;
+  player.position.x+=dx;player.position.z+=dz;if(Math.abs(dx)+Math.abs(dz)>.001)player.rotation.y=Math.atan2(dx,dz);
+ }
+ obj.position.x=Math.max(-125,Math.min(125,obj.position.x));obj.position.z=Math.max(-125,Math.min(115,obj.position.z));
+ let target=obj.position.clone();target.y+=driving?1.2:1.2;
+ let dist=driving?10:7.5;
+ let desired=new THREE.Vector3(target.x-Math.sin(camYaw)*dist*Math.cos(camPitch),target.y+dist*Math.sin(camPitch),target.z-Math.cos(camYaw)*dist*Math.cos(camPitch));
+ camera.position.lerp(desired,.14);camera.lookAt(target);
+ renderer.render(scene,camera);
+}
+let loaded=0;const timer=setInterval(()=>{loaded=Math.min(95,loaded+Math.floor(Math.random()*9+4));fill.style.width=loaded+'%';pct.textContent='در حال ساخت شهر... '+loaded+'%';if(loaded>=95){clearInterval(timer);try{build();fill.style.width='100%';pct.textContent='آماده شد!';start.style.display='block'}catch(e){pct.textContent='خطا در بارگذاری سه‌بعدی؛ اینترنت را بررسی کن.';console.error(e)}}},170);
+start.onclick=()=>{loading.style.display='none';hud.style.display='block';worldReady=true;clock.start();loop()};
+const stick=document.getElementById('stick'),nub=document.getElementById('nub');let pointer=null;
+function stickMove(e){let r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,len=Math.hypot(dx,dy),max=42;if(len>max){dx=dx/len*max;dy=dy/len*max}nub.style.transform=`translate(${dx}px,${dy}px)`;moveX=dx/max;moveY=dy/max}
+stick.addEventListener('pointerdown',e=>{pointer=e.pointerId;stick.setPointerCapture(pointer);stickMove(e)});
+stick.addEventListener('pointermove',e=>{if(pointer===e.pointerId)stickMove(e)});
+function resetStick(){pointer=null;moveX=moveY=0;nub.style.transform='translate(0,0)'}
+stick.addEventListener('pointerup',resetStick);stick.addEventListener('pointercancel',resetStick);
+let camPointer=null,lastX=0,lastY=0;
+document.addEventListener('pointerdown',e=>{if(e.clientX>innerWidth*.42&&e.target!==stick&&e.target.id!=='carbtn'&&e.target.id!=='act'&&e.target.id!=='rotate'){camPointer=e.pointerId;lastX=e.clientX;lastY=e.clientY}});
+document.addEventListener('pointermove',e=>{if(camPointer===e.pointerId){camYaw-=(e.clientX-lastX)*.008;camPitch=Math.max(-.05,Math.min(.85,camPitch+(e.clientY-lastY)*.004));lastX=e.clientX;lastY=e.clientY}});
+document.addEventListener('pointerup',e=>{if(camPointer===e.pointerId)camPointer=null});
+document.getElementById('carbtn').onclick=()=>{if(!worldReady)return;if(!driving&&player.position.distanceTo(car.position)<5){driving=true;player.visible=false;document.getElementById('status').textContent='🚗 داخل ماشین | سرعت: با جوی‌استیک'}else if(driving){driving=false;player.visible=true;player.position.copy(car.position).add(new THREE.Vector3(2,0,0));document.getElementById('status').textContent='🚶 پیاده | ساحل نئون'}else document.getElementById('status').textContent='🚶 نزدیک ماشین برو تا سوار شوی'};
+document.getElementById('act').onpointerdown=()=>{moveY=-1};document.getElementById('act').onpointerup=()=>{moveY=0};
+document.getElementById('rotate').onclick=()=>{if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(()=>{})};
+addEventListener('keydown',e=>{if(e.key==='ArrowUp'||e.key==='w')moveY=-1;if(e.key==='ArrowDown'||e.key==='s')moveY=1;if(e.key==='ArrowLeft'||e.key==='a')moveX=-1;if(e.key==='ArrowRight'||e.key==='d')moveX=1});
+addEventListener('keyup',e=>{if(['ArrowUp','w','ArrowDown','s'].includes(e.key))moveY=0;if(['ArrowLeft','a','ArrowRight','d'].includes(e.key))moveX=0});
+})();
+</script>
+</body></html>
